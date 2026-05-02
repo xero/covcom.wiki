@@ -3,8 +3,8 @@
 > [!NOTE]
 > A technical reference for auditors. Covers primitives, key derivation
 > chains, session state, wire format, and invite encoding. For narrative
-> context see [./PROTOCOL.md](./PROTOCOL.md). For the adversary
-> model see [./THREAT-MODEL.md](./THREAT-MODEL.md).
+> context see [./PROTOCOL.md](./PROTOCOL). For the adversary
+> model see [./THREAT-MODEL.md](./THREAT-MODEL).
 
 > ### Table of Contents
 > - [primitive set](#primitive-set)

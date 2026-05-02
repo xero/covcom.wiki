@@ -94,7 +94,7 @@ encapsulation key `ek` and ratchet key `ratchetEk`. S stores these for the
 duration of the session and uses them to route ratchet step payloads. This
 means S observes when ratchet keys rotate and at what epoch. Header
 encryption is not implemented; this is a known limitation documented in
-[PROTOCOL.md](./PROTOCOL.md).
+[PROTOCOL.md](./PROTOCOL).
 
 ---
 
