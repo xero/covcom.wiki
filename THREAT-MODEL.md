@@ -252,7 +252,9 @@ adversary ([§8.11][S811]).
 
 **Enumeration resistance.** The `roomSecret` is 16 server-generated random
 bytes. The 2^128 space makes brute-force room discovery computationally
-infeasible for A₁.
+infeasible for A₁. The server compares submitted secrets with a
+constant-time equality check, so A₁ gains no timing oracle to narrow that
+search.
 
 **Session anonymity.** The server holds no persistent identity material.
 Each session uses a fresh keypair. There is no long-term identity key that
@@ -260,6 +262,32 @@ S observes across sessions, unlike Signal's X3DH handshake which requires
 long-term identity keys visible to the server during initial key agreement
 ([Johansen et al.][JOH18]). A₀ and S can observe that an IP address
 connected to the server but cannot link sessions to a persistent identity.
+
+**Untrusted-content rendering.** A participant is an adversary-influenced
+source of display text. Usernames, message bodies, and filenames all originate
+from a peer and may be attacker-chosen. Both clients treat this text as data,
+never code. The shared markup parser is a hand-written linear scanner, immune
+to ReDoS, that produces a token tree with no HTML-string path, so the web
+client builds DOM through `textContent` and `createElement` and a peer value
+never becomes markup or triggers XSS. The CLI strips ANSI, CSI, and OSC escape
+sequences (including OSC 52 clipboard writes), stray control bytes, and
+HTML-ish tags before emitting its own SGR, so a peer cannot inject terminal
+escapes. Bidirectional and zero-width format characters are stripped from
+rendered text on both clients and rejected outright by the server in usernames,
+defeating Trojan-Source text reordering and homoglyph handle spoofing. This is
+client hardening rather than a cryptographic property, and it holds regardless
+of adversary tier.
+
+**Clean teardown.** Session key material lives only in process memory. A single
+teardown routine wipes it on every exit path, not just a graceful disconnect:
+`Ctrl+C`, the `/exit` family, `SIGTERM`, and fatal errors all dispose the inbound
+chains and the session (`KDFChain` instances, the skipped-key store, and the
+ephemeral keypairs) before the process exits, so an abrupt exit cannot leave key
+material behind. The CLI additionally exits the terminal's alternate screen
+buffer on the way out, so the chat transcript is not left on the terminal or in
+scrollback after the client closes. This is client hygiene, not a cryptographic
+property, and does not defend against an endpoint adversary with live access to
+process memory (see non-goals).
 
 ---
 
@@ -298,6 +326,14 @@ with a new session will use a different keypair and username. The protocol
 does not prevent the same human from being correlated across sessions by
 out-of-band means (same username choice, writing style, timing patterns).
 
+**Protocol-version authenticity.** The `protocolVersion` and `serverVersion`
+fields exchanged at join are a plaintext compatibility gate, not an
+authenticated claim. A malicious server can advertise any version, and a client
+cannot distinguish a genuine version skew from a server that lies about its
+version. The field rejects incompatible builds cleanly; it proves nothing about
+the peer. Confidentiality and integrity rest on the signed identity claims and
+the AEAD, neither of which depends on the version.
+
 **Server availability.** A server that drops messages or refuses connections
 prevents communication. Denial-of-service against S is not a
 cryptographic attack and is outside this model.
@@ -313,3 +349,19 @@ cryptographic attack and is outside this model.
 [S5]:       https://signal.org/docs/specifications/doubleratchet/#the-sparse-post-quantum-ratchet
 [S89]:      https://signal.org/docs/specifications/doubleratchet/#effect-of-dropped-messages-on-pcs
 [S811]:     https://signal.org/docs/specifications/doubleratchet/#harvest-now-decrypt-later-attacks
+
+---
+
+## Cross Reference
+
+| Document | Description |
+| -------- | ----------- |
+| [index](./index) | Project Documentation index |
+| [USAGE](./USAGE) | Client and server applications development and runtime help |
+| [PROTOCOL](./PROTOCOL) | Cipher, chains, ratchet, group model, session lifecycle, server role |
+| [CRYPTOGRAPHY](./CRYPTOGRAPHY) | Primitives, KDF chains, wire format, invite encoding |
+| [LIB-SPEC](./LIB-SPEC) | Shared library API, session and identity surface, invites, file transfer, and protocol manifest |
+| [SERVER-SPEC](./SERVER-SPEC) | Server wire contract, message handlers, room lifecycle, and configuration |
+| [WEB-SPEC](./WEB-SPEC) | Web client architecture, state and session model, views, rendering, and the single-file build |
+| [CLI-SPEC](./CLI-SPEC) | CLI architecture, rendering, input, widgets, views, and color system |
+| [TESTING](./TESTING) | Test layers, unit and end-to-end suites, cross-client interop, and CI |

@@ -14,15 +14,31 @@
   unreadable and secure against future cryptanalysis.
 ```
 
-| Document                                                                  | Purpose                                                              |
-| ------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| [USAGE](USAGE)                                                         | Client and server applications development and runtime help          |
-| [PROTOCOL](PROTOCOL)                                                   | Cipher, chains, ratchet, group model, session lifecycle, server role |
-| [CRYPTOGRAPHY](CRYPTOGRAPHY)                                           | Primitives, KDF chains, wire format, invite encoding                 |
-| [THREAT-MODEL](THREAT-MODEL)                                           | Principals, adversary tiers, guarantees, non-goals                   |
-| [CLI-SPEC](CLI-SPEC)                                                   | CLI architecture, rendering, input, widgets, views, & color system   |
-| [SECURITY-POLICY](../SECURITY)                                         | Supported versions, disclosure policy, cryptographic foundation      |
-| [DIAGRAM](https://xero.github.io/covcom/diagram.html)                     | Animated visualization of a session: establishment, epochs, and reconnect ceremonies |
+**Using COVCOM**
+
+| Document                                              | Purpose                                                               |
+| ----------------------------------------------------- | --------------------------------------------------------------------- |
+| [USAGE](USAGE)                                     | Install, configure, and run the server and clients; developer tooling |
+| [SECURITY-POLICY](../SECURITY)                     | Supported versions, disclosure policy, cryptographic foundation       |
+| [DIAGRAM](https://xero.github.io/covcom/diagram.html) | Animated protocol visualization, session establishment, epochs, fingerprinting, file attachments, ratchets, and reconnect ceremonies |
+
+**Design**
+
+| Document                        | Purpose                                                               |
+| ------------------------------- | --------------------------------------------------------------------- |
+| [PROTOCOL](PROTOCOL)         | Cipher, chains, ratchet, group model, session lifecycle, server role  |
+| [CRYPTOGRAPHY](CRYPTOGRAPHY) | Primitives, KDF chains, wire format, invite encoding                  |
+| [THREAT-MODEL](THREAT-MODEL) | Principals, adversary tiers, guarantees, non-goals                    |
+
+**Internals**
+
+| Document                      | Purpose                                                               |
+| ----------------------------- | --------------------------------------------------------------------- |
+| [LIB-SPEC](LIB-SPEC)       | Shared library API, session and identity surface, invites, & files    |
+| [SERVER-SPEC](SERVER-SPEC) | Server wire contract, message handlers, room lifecycle, & config      |
+| [WEB-SPEC](WEB-SPEC)       | Web client architecture, state, session, views, & single-file build   |
+| [CLI-SPEC](CLI-SPEC)       | CLI architecture, rendering, input, widgets, views, & color system    |
+| [TESTING](TESTING)         | Test layers, unit and end-to-end suites, cross-client interop, and CI |
 
 ## Quickstart
 
@@ -37,3 +53,8 @@ docker run -d \
 ```
 
 Open https://chat.example.com in a browser. Create a room, share the invite, & chat.
+
+## Client Previews
+
+[![cli and web client previews](https://raw.githubusercontent.com/wiki/xero/covcom/log.png)](https://github.com/xero/covcom/raw/main/docs/log.png)
+

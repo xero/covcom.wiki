@@ -14,6 +14,7 @@ XChaCha20 · ML-KEM-768 · Ed25519 · BLAKE3 · SPQR · E2EE · ephemeral · N-p
 > stays ignorant, and where the design makes deliberate tradeoffs.
 
 > ### Table of Contents
+> - [versioning](#versioning)
 > - [the cipher](#the-cipher)
 > - [the chain](#the-chain)
 > - [the ratchet](#the-ratchet)
@@ -28,6 +29,40 @@ XChaCha20 · ML-KEM-768 · Ed25519 · BLAKE3 · SPQR · E2EE · ephemeral · N-p
 
 ---
 
+## versioning
+
+> [!IMPORTANT]
+> This document describes the COVCOM wire protocol at version `0x03`. Each
+> protocol bump updates this callout to the version it documents. To read about
+> an earlier version, read this file's history in git.
+
+COVCOM carries its own wire-contract version, `PROTOCOL_VERSION`, a hand-bumped
+integer defined in `lib/src/protocol.ts`. That file is the single source of
+truth: clients and the server read the value from it instead of copying
+literals, so the version cannot drift between artifacts. It is deliberately
+separate from the leviathan-crypto version, because the covcom wire contract can
+break for reasons unrelated to the cipher, and the cipher can change without
+breaking covcom.
+
+Alongside the integer, the v3 wire format is version-locked to leviathan-crypto's
+v3 signing API surface. All covcom ctx strings carry `-v3` suffixes
+(`covcom-identity-claim-v3`, `covcom-message-sig-v3`). Future breaking changes in
+either project bump both in lockstep.
+
+The version is negotiated at join. The client sends `protocolVersion` on
+`create` and `join`, and the server stamps `serverVersion` on `room_created` and
+`joined`. Either side rejects a missing or mismatched version with a
+`version_mismatch` error and returns to the start screen, so a skew is caught at
+join with a clear message rather than as a cryptic failure deeper in the
+handshake. The check is bidirectional: the newer side recognizes the skew, since
+an older peer either omits the field or sends a value it cannot match.
+
+The version travels in plaintext as a compatibility gate. A hostile server can
+lie about it, which is exactly why the signed identity claims, not the version,
+carry the security guarantees.
+
+---
+
 ## the cipher
 
 COVCOM encrypts every message with [XChaCha20-Poly1305][RFC8439]. That is the
@@ -35,17 +70,34 @@ foundation. The post-quantum KEM, the double ratchet, and the epoch
 machinery are all built around a single purpose: getting a fresh, unique
 XChaCha20 key to the right people at the right time.
 
-XChaCha20 is fast, audited, and carries a 192-bit nonce space that makes
-accidental nonce reuse practically impossible regardless of message volume.
+XChaCha20 is fast and audited. Every message is sealed under a fresh
+single-use key from the send chain, and the STREAM construction salts each
+seal with a random 128-bit nonce, so accidental key or nonce reuse cannot
+happen regardless of message volume.
 Poly1305 authenticates every ciphertext, so a garbled or tampered message
 fails authentication before any plaintext is produced. Each message key is
 used exactly once, then wiped.
 
-File attachments use the same cipher through `SealStreamPool`, a chunked
-streaming wrapper that splits payloads into 65 KB frames and processes them
-in parallel across worker threads. The file key comes from the same chain as
-regular message keys and travels in the broadcast metadata, never in
-plaintext.
+File attachments stream. The file key comes from the same chain as regular
+message keys (one `sealFileKey()` step), and the file is encrypted with
+`SealStream`, leviathan's incremental STREAM construction, one bounded chunk at
+a time on the main thread. Each chunk is sent as its own `broadcast` frame: a
+`file-begin` frame carries the stream preamble and the filename/size/mime, then
+one `file-chunk` frame per chunk. The sender reads the file in slices and the
+receiver decrypts and reassembles chunk by chunk, so neither side ever holds the
+whole file encoded in memory and no frame approaches the relay's message-size
+limit. The STREAM construction binds chunk order and detects truncation; every
+frame carries its own detached signature. The file key never travels. The
+receiver re-derives it from the shared chain using the counter and epoch
+carried in `file-begin`, the same way it derives any message key. Only the
+preamble and that locator ride in the frame, never the key itself.
+
+The transfer is flow controlled. The receiver acknowledges consumed chunks over
+the peer-to-peer `relay` channel, and the sender keeps only a bounded window of
+chunks in flight ahead of the slowest recipient. The relay forwards frames with
+no backpressure of its own, so this window is what keeps its per-connection
+buffer from overflowing and dropping a chunk. In a group the sender paces to the
+slowest receiver, so every participant reassembles the file intact.
 
 ---
 
@@ -172,10 +224,11 @@ arrive slightly out of epoch order.
 
 ## joining a room
 
-A room is identified by a 32-byte ID and gated by a 16-byte `roomSecret`
-generated by the server at creation time. Both fields are encoded in the
-invite: a binary blob serialized as version byte, room ID, room secret, and
-an optional DNS field, totalling 49 bytes minimum. The invite is armored
+A room is identified by a 16-byte ID, rendered as a 32-character hex string,
+and gated by a 16-byte `roomSecret`. The server generates both at creation
+time. Both fields are encoded in the invite: a binary blob serialized as a
+version byte, the room ID in its 32-byte hex form, the 16-byte room secret,
+and an optional DNS field, totalling 49 bytes minimum. The invite is armored
 into a PEM-like block for copy-paste sharing or saved as a `.room` file.
 
 When you join, your client creates a fresh `Session` with a new keypair
@@ -187,12 +240,12 @@ on the seed, and set up a receive chain for each sender at whatever epoch
 they are actually at. If Alice is at epoch 3 and Bob is at epoch 1, you
 enter at exactly those positions, not at epoch 0.
 
-Once you have received a seed from every current member, you fire the
-welcome ratchet. The joiner always initiates this step, not the existing
-members. The joiner is the only principal guaranteed to be present at join
-time, so no host election is needed and the protocol stays symmetric. Your
-epoch advances, and you broadcast your fresh chain credentials to the group. Existing members set up receive chains for you
-and can now decrypt your messages. You are in.
+Once you have received a seed from every current member, you fire the welcome
+ratchet. The joiner always initiates this step, not the existing members. The
+joiner is the only principal guaranteed to be present at join time, so no host
+election is needed and the protocol stays symmetric. Your epoch advances, and
+you broadcast your fresh chain credentials to the group. Existing members set
+up receive chains for you and can now decrypt your messages. You are in.
 
 Messages sent while you were joining are not recoverable. You were not
 there; those XChaCha20 keys are gone. This is correct forward secrecy
@@ -277,11 +330,26 @@ encapsulation keys and ratchet public keys per connection, and which
 connections are in which rooms. It sees encrypted blobs. It routes them.
 That is all it does.
 
+Usernames are otherwise unconstrained in character set, with one hardening
+exception. On `identify` the server rejects (closes) any username containing
+C0/C1 control characters, DEL, or the bidirectional and zero-width format
+characters that enable display-name spoofing (the Arabic letter mark, LRM, and
+RLM, the LRE/RLE/PDF/LRO/RLO and isolate controls, zero-width space, word
+joiner, and the BOM). Control
+bytes are never legitimate in a display name and would be an escape-injection
+vector in the CLI's terminal renderer; the format characters reorder text or
+build homoglyph handles. The server rejects rather than sanitizes, because the
+username is bound by the signed identity claim, and silently altering it would
+break peer verification. ZWNJ, ZWJ, and variation selectors stay allowed
+because they are legitimate in emoji and in Persian, Arabic, and Indic text.
+
 The server does not decrypt anything, store messages, or participate in key
 exchange. When it receives a `relay` message addressed to a peer, it
 forwards the ciphertext to that peer and nothing else. When it receives a
 `broadcast`, it fans the ciphertext out to every other connection in the
-room. It cannot read either.
+room. It cannot read either. A `relay` payload carries a one-byte client tag
+that distinguishes a chain seed from a file-transfer acknowledgement; the
+server forwards the payload opaquely and never inspects the tag.
 
 Rooms persist in memory until the TTL cron runs, defaulting to 24 hours of
 inactivity. This is not the server keeping a record of conversations; it is
@@ -405,7 +473,7 @@ rendered as the user's ambient badge. The web client tints the
 fingerprint button in the header with the ambient color; clicking it
 opens a Verify sidebar panel that lists the swatch row and hex for you
 and every peer side by side. The CLI opens an equivalent Verify pane in
-its sidebar with `Ctrl+V`. Users compare their colors with peers
+its sidebar with the keys-display (`Esc` then `V`) or `/verify`. Users compare their colors with peers
 out-of-band. A mismatch means one of you is looking at a different
 session than the other thinks.
 
@@ -416,11 +484,6 @@ principle, swap the very first `identify` claim seen by a fresh joiner,
 because the joiner has no prior session pk for that peer. Out-of-band
 fingerprint comparison is the only mitigation against first-contact
 substitution, which is why the color row exists.
-
-**Versioning.** The v3 wire format is version-locked to leviathan-crypto's
-v3 signing API surface. All covcom ctx strings carry `-v3` suffixes
-(`covcom-identity-claim-v3`, `covcom-message-sig-v3`). Future breaking
-changes in either project bump both in lockstep.
 
 ---
 
@@ -483,13 +546,6 @@ reading message content. [§4][S4] of the Double Ratchet spec describes the
 header encryption variant that conceals this metadata; it is not implemented
 here.
 
-**No previous-chain-length field.** [§5.7][S57] describes a mechanism for
-sealing old epoch chains precisely, using a `PN` field in the ratchet header
-to let receivers finalize and discard the previous chain as soon as they can.
-Without it, old epoch state remains open until the three-epoch pruning window
-closes. For ephemeral chat the difference is small, but it is a known
-deviation from the tightest possible PCS cleanup.
-
 **First-contact MITM is undefendable in-band.** A malicious server can
 swap the very first identify claim a fresh joiner sees for a given peer.
 The joiner has no prior session pk to verify against, so the substitute
@@ -523,3 +579,19 @@ ephemeral use.
 [DR-RENAME]: https://github.com/trevp/double_ratchet/wiki/Home/_compare/6fa4a516b01327d736df1f52014d8b561a18189a...ab41721f9ed7ca0bdac3e24ce9fc573750e0614d
 [LC-PR12]:  https://github.com/xero/leviathan-crypto/pull/12
 [FIPS203]:  https://csrc.nist.gov/pubs/fips/203/final
+
+---
+
+## Cross Reference
+
+| Document | Description |
+| -------- | ----------- |
+| [index](./index) | Project Documentation index |
+| [USAGE](./USAGE) | Client and server applications development and runtime help |
+| [CRYPTOGRAPHY](./CRYPTOGRAPHY) | Primitives, KDF chains, wire format, invite encoding |
+| [THREAT-MODEL](./THREAT-MODEL) | Principals, adversary tiers, guarantees, non-goals |
+| [LIB-SPEC](./LIB-SPEC) | Shared library API, session and identity surface, invites, file transfer, and protocol manifest |
+| [SERVER-SPEC](./SERVER-SPEC) | Server wire contract, message handlers, room lifecycle, and configuration |
+| [WEB-SPEC](./WEB-SPEC) | Web client architecture, state and session model, views, rendering, and the single-file build |
+| [CLI-SPEC](./CLI-SPEC) | CLI architecture, rendering, input, widgets, views, and color system |
+| [TESTING](./TESTING) | Test layers, unit and end-to-end suites, cross-client interop, and CI |
